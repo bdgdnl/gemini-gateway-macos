@@ -290,8 +290,27 @@ class Integration(unittest.TestCase):
     def test_amnezia_status_rejects_other_vpns_and_disconnected_tunnels(self):
         uid = "00000000-1111-4222-8333-444444444444"
         connected = f'* (Connected) {uid} VPN (org.amnezia.awg) "test" [VPN:org.amnezia.awg]'
-        status = "Connected\nIPv4 : {\n ExcludedRoutes : { InterfaceName : en0 }\n InterfaceName : utun4\n}\n"
-        cases = [(connected, status, 0), (connected.replace("Connected", "Disconnected"), status, 3), (connected.replace("org.amnezia.awg", "com.wireguard.macos"), status, 3), (connected, status.replace("Connected", "Disconnected"), 3), (connected, "Connected\nInterfaceName : en0\n", 3)]
+        status = """Connected
+Extended Status <dictionary> {
+  IPv4 : <dictionary> {
+    ExcludedRoutes : <array> {
+      0 : <dictionary> {
+        InterfaceName : utun225
+      }
+    }
+    InterfaceName : utun4
+  }
+}
+"""
+        cases = [
+            (connected, status, 0),
+            (connected, status.replace("IPv4", "IPv6"), 0),
+            (connected, status.replace("    InterfaceName : utun4\n", ""), 3),
+            (connected.replace("Connected", "Disconnected"), status, 3),
+            (connected.replace("org.amnezia.awg", "com.wireguard.macos"), status, 3),
+            (connected, status.replace("Connected", "Disconnected"), 3),
+            (connected, "Connected\nInterfaceName : en0\n", 3),
+        ]
         with tempfile.TemporaryDirectory() as directory:
             listing = pathlib.Path(directory) / "list.txt"; state = pathlib.Path(directory) / "status.txt"
             for text, output, expected in cases:

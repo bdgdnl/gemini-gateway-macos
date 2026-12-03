@@ -14,10 +14,31 @@ enum AmneziaVPN {
         return String(list[range])
     }
     static func tunnelInterface(in status: String) -> String? {
-        guard status.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespaces) == "Connected" else { return nil }
-        let pattern = #"(?m)^\s*InterfaceName\s*:\s*(utun[0-9]+)\s*$"#
-        guard let expression = try? NSRegularExpression(pattern: pattern), let match = expression.firstMatch(in: status, range: NSRange(status.startIndex..., in: status)), let range = Range(match.range(at: 1), in: status) else { return nil }
-        return String(status[range])
+        let lines = status.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard lines.first == "Connected" else { return nil }
+        var sections: [String] = []
+        for line in lines.dropFirst() {
+            if line.hasSuffix("{") {
+                let name = line.prefix { $0 != ":" && $0 != "<" && $0 != "{" }
+                sections.append(name.trimmingCharacters(in: .whitespaces))
+                continue
+            }
+            if line == "}" {
+                _ = sections.popLast()
+                continue
+            }
+            // ExcludedRoutes can name another active utun used to reach the VPN peer.
+            switch sections {
+            case ["Extended Status", "IPv4"], ["Extended Status", "IPv6"], ["IPv4"], ["IPv6"]:
+                let fields = line.split(separator: ":", maxSplits: 1)
+                guard fields.count == 2, fields[0].trimmingCharacters(in: .whitespaces) == "InterfaceName" else { continue }
+                let interface = fields[1].trimmingCharacters(in: .whitespaces)
+                if interface.range(of: #"^utun[0-9]+$"#, options: .regularExpression) != nil { return interface }
+            default:
+                continue
+            }
+        }
+        return nil
     }
     static func interface() throws -> String {
         guard let service = connectedService(in: try command(["--nc", "list"])),
