@@ -25,7 +25,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for (title, action, key) in [("Вырезать", "cut:", "x"), ("Копировать", "copy:", "c"), ("Вставить", "paste:", "v"), ("Выбрать всё", "selectAll:", "a")] { editMenu.addItem(withTitle: title, action: Selector(action), keyEquivalent: key) }
         main.addItem(edit); NSApp.mainMenu = main
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "point.3.connected.trianglepath.dotted", accessibilityDescription: "Gemini Gateway")
+        if let button = statusItem.button {
+            if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+               let icon = NSImage(contentsOf: iconURL) {
+                icon.size = NSSize(width: 20, height: 20)
+                icon.isTemplate = false
+                button.image = icon
+            } else {
+                button.title = "GG"
+            }
+            button.setAccessibilityLabel("Gemini Gateway")
+        }
         let tray = NSMenu(); tray.addItem(withTitle: "Показать окно", action: #selector(show), keyEquivalent: "").target = self
         tray.addItem(withTitle: "Завершить шлюз", action: #selector(quit), keyEquivalent: "").target = self; statusItem.menu = tray
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 690, height: 690), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
