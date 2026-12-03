@@ -19,6 +19,7 @@ for size in 16 32 128 256 512; do
     sips -z "$retina_size" "$retina_size" Resources/AppIcon.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$ICONSET"
+cp Resources/MenuBarIcon.png "$APP/Contents/Resources/MenuBarIcon.png"
 
 swiftc -O -target arm64-apple-macosx13.0 Sources/Core.swift Sources/Relay.swift Sources/Launcher.swift Sources/Session.swift Sources/VPN.swift Sources/App.swift -o "$APP/Contents/MacOS/GeminiGateway"
 cat > "$APP/Contents/Info.plist" <<PLIST

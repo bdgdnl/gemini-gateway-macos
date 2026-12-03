@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         main.addItem(edit); NSApp.mainMenu = main
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
-            if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+            if let iconURL = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
                let icon = NSImage(contentsOf: iconURL) {
                 icon.size = NSSize(width: 20, height: 20)
                 icon.isTemplate = false
