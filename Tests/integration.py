@@ -389,7 +389,7 @@ Extended Status <dictionary> {
         with tempfile.TemporaryDirectory() as directory:
             source = pathlib.Path(directory) / "in.asar"; dest = pathlib.Path(directory) / "out.asar"
             source.write_bytes(archive)
-            endpoint = "http://127.0.0.1:55555/abcdefghij"
+            endpoint = "http://127.0.0.1:55555/abcdef0123"
             digest = subprocess.check_output([str(BIN), "--patch-asar-test", str(source), str(dest), endpoint], text=True).strip()
             result = dest.read_bytes(); _, size, _, json_size = struct.unpack("<IIII", result[:16])
             self.assertEqual(source.read_bytes(), archive)

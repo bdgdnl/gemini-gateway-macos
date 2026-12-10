@@ -2,6 +2,8 @@
 
 [![macOS build and tests](https://github.com/bdgdnl/gemini-gateway-macos/actions/workflows/ci.yml/badge.svg)](https://github.com/bdgdnl/gemini-gateway-macos/actions/workflows/ci.yml)
 
+Для Windows 10 x64 есть отдельная переносимая сборка. [Запуск и сборка для Windows](docs/WINDOWS.md)
+
 Нативный лаунчер и локальный API-шлюз для **Antigravity Desktop и Antigravity IDE**. Работает через **Happ / HTTP / SOCKS5, AmneziaWG или другой системный VPN**.
 
 Gateway написан на Swift/AppKit. Исходники и процесс сборки опубликованы целиком. Приложение не использует серверы автора и не включает файлы Antigravity, VPN-конфигурации или чужие исполняемые модули.

@@ -1,0 +1,45 @@
+name: Windows x64 build and tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Check packaged source
+        run: python scripts/check_publication.py
+      - name: Check Windows code
+        working-directory: Windows
+        run: go vet ./...
+      - name: Build and package
+        run: python scripts/package_windows.py
+      - name: Open the Win32 window
+        run: python -c "import subprocess; subprocess.run([r'dist/windows-x64/GeminiGateway.exe', '--ui-smoke-test'], check=True, timeout=15)"
+      - name: Run loopback integration tests
+        run: python Tests/windows_integration.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Gemini-Gateway-Windows-x64
+          path: |
+            dist/windows-x64/Gemini-Gateway-Windows-x64.zip
+            dist/windows-x64/SHA256SUMS
+          if-no-files-found: error
