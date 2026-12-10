@@ -5,6 +5,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
     let proxy = NSTextField(string: "socks5://127.0.0.1:10808")
     let mode = NSPopUpButton(frame: .zero, pullsDown: false)
+    private lazy var connectVPN = button("Подключить AmneziaWG", #selector(connectAmnezia))
+    private lazy var disconnectVPN = button("Отключить AmneziaWG", #selector(disconnectAmnezia))
     let modeHint = NSTextField(wrappingLabelWithString: "")
     let status = NSTextField(labelWithString: "Выберите маршрут, затем запустите Antigravity.")
     let output = NSTextView()
@@ -56,7 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mode.target = self; mode.action = #selector(modeChanged)
         let modes = NSStackView(); modes.spacing = 10
         modes.addArrangedSubview(NSTextField(labelWithString: "Маршрут:")); modes.addArrangedSubview(mode)
-        modes.addArrangedSubview(button("Открыть AmneziaWG", #selector(openAmnezia)))
+        modes.addArrangedSubview(connectVPN)
+        modes.addArrangedSubview(disconnectVPN)
         stack.addArrangedSubview(modes)
         selectMode(for: UserDefaults.standard.string(forKey: "proxy") ?? "socks5://127.0.0.1:10808")
         proxy.translatesAutoresizingMaskIntoConstraints = false; proxy.widthAnchor.constraint(equalToConstant: 638).isActive = true
@@ -182,32 +185,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func modeChanged() {
         proxy.isEnabled = mode.indexOfSelectedItem == 0 && !busy
         proxy.isHidden = mode.indexOfSelectedItem != 0
+        connectVPN.isHidden = mode.indexOfSelectedItem != 1
+        disconnectVPN.isHidden = mode.indexOfSelectedItem != 1
         if mode.indexOfSelectedItem == 1 {
-            modeHint.stringValue = "Включите туннель в AmneziaWG; Happ не требуется. Для открытого клиента нажмите «Применить маршрут»."
+            modeHint.stringValue = "Если узел доступен через Happ, сначала включите Happ в режиме VPN (TUN). Затем подключите сохранённый профиль AmneziaWG."
         } else if mode.indexOfSelectedItem == 2 {
             modeHint.stringValue = "Используются текущие системные маршруты macOS. Сначала подключите свой VPN."
         } else { modeHint.stringValue = "Для Happ обычно SOCKS5 на 10808. При смене маршрута нажмите «Применить маршрут»." }
     }
-    @objc func openAmnezia() {
-        let url = URL(fileURLWithPath: "/Applications/AmneziaWG.app")
-        guard FileManager.default.fileExists(atPath: url.path) else { log("AmneziaWG не найден в /Applications."); return }
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-            if error != nil { self.log("Не удалось открыть AmneziaWG. Откройте его из папки «Программы».") }
+    private func chooseAmneziaProfile(_ profiles: [AmneziaVPN.Profile]) -> AmneziaVPN.Profile? {
+        if profiles.count == 1 { return profiles.first }
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 280, height: 26), pullsDown: false)
+        for profile in profiles {
+            let name = profile.name.isEmpty ? "AmneziaWG" : profile.name
+            let title = profiles.filter { $0.name == profile.name }.count > 1 ? "\(name) (\(profile.id.prefix(8)))" : name
+            picker.addItem(withTitle: title)
         }
+        let alert = NSAlert()
+        alert.messageText = "Выберите профиль AmneziaWG"
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "Подключить")
+        alert.addButton(withTitle: "Отмена")
+        guard alert.runModal() == .alertFirstButtonReturn, profiles.indices.contains(picker.indexOfSelectedItem) else { return nil }
+        return profiles[picker.indexOfSelectedItem]
+    }
+    @objc func connectAmnezia() {
+        let patchWanted = patch.state == .on
+        work {
+            let profiles = try AmneziaVPN.connectionProfiles()
+            guard let profile = DispatchQueue.main.sync(execute: { self.chooseAmneziaProfile(profiles) }) else {
+                return "Подключение AmneziaWG отменено."
+            }
+            let interface = try AmneziaVPN.connect(profile)
+            let route = try ProxyRoute("amneziawg")
+            _ = try self.probeGoogle(route: route, interface: interface)
+            _ = try self.activateRoute(route, patchWanted: patchWanted)
+            return "AmneziaWG подключён. Маршрут применён, Google отвечает по HTTPS."
+        }
+    }
+    @objc func disconnectAmnezia() {
+        work {
+            try AmneziaVPN.disconnect() ? "Туннель AmneziaWG отключён." : "Туннель AmneziaWG уже отключён."
+        }
+    }
+    private func activateRoute(_ route: ProxyRoute, patchWanted: Bool) throws -> Bool {
+        _ = try route.vpnInterface()
+        if let existing = gateway, existing.route.selection == route.selection, existing.patchEnabled == patchWanted {
+            return false
+        }
+        let old = gateway
+        old?.stop(); gateway = nil
+        do { _ = try ensureGateway(route: route, patchWanted: patchWanted) }
+        catch {
+            if let old = old { _ = try? ensureGateway(route: old.route, patchWanted: old.patchEnabled) }
+            throw error
+        }
+        return true
     }
     @objc func applyRoute() {
         let text = selectedRouteText(); let patchWanted = patch.state == .on
         work {
-            let route = try ProxyRoute(text); _ = try route.vpnInterface()
-            if let existing = self.gateway, existing.route.selection == route.selection, existing.patchEnabled == patchWanted { return "Маршрут уже активен: \(route.label)." }
-            let old = self.gateway
-            old?.stop(); self.gateway = nil
-            do { _ = try self.ensureGateway(route: route, patchWanted: patchWanted) }
-            catch {
-                if let old = old { _ = try? self.ensureGateway(route: old.route, patchWanted: old.patchEnabled) }
-                throw error
+            let route = try ProxyRoute(text)
+            if try self.activateRoute(route, patchWanted: patchWanted) {
+                return "Маршрут применён: \(route.label). Повторите запрос в открытом Antigravity."
             }
-            return "Маршрут применён: \(route.label). Повторите запрос в открытом Antigravity."
+            return "Маршрут уже активен: \(route.label)."
         }
     }
     @objc func detect() {
@@ -236,15 +278,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         work {
             let route = try ProxyRoute(text)
             let interface = try route.vpnInterface()
-            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-            p.arguments = ["-q", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}", "--connect-timeout", "7", "--max-time", "15", "--proxy", route.curlValue, "--noproxy", "", "--proto", "=https", "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"]
-            if let interface = interface { p.arguments! += ["--interface", "if!" + interface] }
-            let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
-            try p.run(); let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
-            let code = String(decoding: data, as: UTF8.self)
-            guard p.terminationStatus == 0, ["400", "401", "403", "404", "405", "200"].contains(code) else { throw GatewayError("Google недоступен через \(route.label) (curl \(p.terminationStatus)). Проверьте VPN и DNS.") }
+            let code = try self.probeGoogle(route: route, interface: interface)
             return "\(route.label)\(interface.map { " (\($0))" } ?? ""): Google HTTP \(code), TLS работает. Доступность Gemini проверяется запросом в чат."
         }
+    }
+    private func probeGoogle(route: ProxyRoute, interface: String?) throws -> String {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        p.arguments = ["-q", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}", "--connect-timeout", "7", "--max-time", "15", "--proxy", route.curlValue, "--noproxy", "", "--proto", "=https", "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"]
+        if let interface = interface { p.arguments! += ["--interface", "if!" + interface] }
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        try p.run(); let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+        let code = String(decoding: data, as: UTF8.self)
+        guard p.terminationStatus == 0, ["400", "401", "403", "404", "405", "200"].contains(code) else { throw GatewayError("Google недоступен через \(route.label) (curl \(p.terminationStatus)). Проверьте VPN и DNS.") }
+        return code
     }
     @objc func desktop() { launch(ide: false) }
     @objc func ide() { launch(ide: true) }
