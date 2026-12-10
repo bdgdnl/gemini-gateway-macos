@@ -41,3 +41,11 @@ python3 scripts/package_windows.py
 В Windows вместо `python3` можно использовать `py -3`. В `dist/windows-x64` появятся `GeminiGateway.exe`, ZIP и `SHA256SUMS`. Для проверки архива в PowerShell используйте `Get-FileHash .\Gemini-Gateway-Windows-x64.zip -Algorithm SHA256` и сравните результат с `SHA256SUMS` при локальной сборке или с `SHA256SUMS-Windows-x64` в GitHub Releases.
 
 На Windows интеграционные тесты запускаются командой `py -3 Tests/windows_integration.py`. Они используют локальные серверы и вымышленные токены.
+
+## Обновление значка
+
+Windows использует общий `Resources/AppIcon.png`. После изменения PNG пересоздайте ресурс EXE из корня репозитория и включите обновлённый `Windows/app_icon_windows_amd64.syso` в коммит.
+
+```text
+go run github.com/tc-hib/go-winres@v0.3.3 make --in Windows/winres/winres.json --arch amd64 --out Windows/app_icon
+```

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.2 — 2026-12-10
+
+- Фирменный значок Gemini Gateway в EXE, окне и области уведомлений Windows.
+
 ## 1.4.1 — 2026-12-10
 
 - Переносимая версия Gemini Gateway для Windows 10 x64 с поддержкой Antigravity Desktop и IDE.

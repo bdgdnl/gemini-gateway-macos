@@ -15,6 +15,7 @@ import (
 
 const (
 	windowClass = "GeminiGatewayMainWindow"
+	appIconID   = 1 // RT_GROUP_ICON in winres/winres.json
 	wmWork      = 0x8001
 	wmTray      = 0x8002
 	idMode      = 100
@@ -536,9 +537,25 @@ func openWindow(root string, smoke bool) error {
 	w.font, w.heading = systemFont(w.scale(15), 400), systemFont(w.scale(30), 600)
 	defer gdi32.NewProc("DeleteObject").Call(w.font)
 	defer gdi32.NewProc("DeleteObject").Call(w.heading)
-	icon, _, _ := user32.NewProc("LoadIconW").Call(0, 32512)
+	icon, _, err := user32.NewProc("LoadIconW").Call(w.instance, appIconID)
+	if icon == 0 {
+		return fmt.Errorf("Не удалось загрузить значок Gemini Gateway: %w", err)
+	}
+	metrics := user32.NewProc("GetSystemMetrics")
+	iconWidth, _, _ := metrics.Call(49)  // SM_CXSMICON
+	iconHeight, _, _ := metrics.Call(50) // SM_CYSMICON
+	const imageIcon = 1
+	smallIcon, _, err := user32.NewProc("LoadImageW").Call(w.instance, appIconID, imageIcon, iconWidth, iconHeight, 0)
+	if smallIcon == 0 {
+		return fmt.Errorf("Не удалось загрузить малый значок Gemini Gateway: %w", err)
+	}
+	defer user32.NewProc("DestroyIcon").Call(smallIcon)
+
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
-	class := winClass{proc: windowCallback, name: wide(windowClass), instance: w.instance, icon: icon, cursor: cursor, background: 16}
+	class := winClass{
+		proc: windowCallback, name: wide(windowClass), instance: w.instance,
+		icon: icon, smallIcon: smallIcon, cursor: cursor, background: 16,
+	}
 	class.size = uint32(unsafe.Sizeof(class))
 	if result, _, err := user32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&class))); result == 0 {
 		return err
@@ -565,7 +582,7 @@ func openWindow(root string, smoke bool) error {
 		return nil
 	}
 	w.taskbarMessage, _, _ = user32.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
-	w.initTray(icon)
+	w.initTray(smallIcon)
 	w.show()
 	w.work(w.state.resume, "Готово. Выберите и проверьте маршрут.")
 	var message winMessage
