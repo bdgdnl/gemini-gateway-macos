@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 — 2026-12-10
+
+- Переносимая версия Gemini Gateway для Windows 10 x64 с поддержкой Antigravity Desktop и IDE.
+- Сборка и тесты Windows в GitHub Actions. Релиз включает отдельные архивы для Windows и macOS.
+
 ## 1.4.0 — 2026-12-10
 
 - Подключение и отключение сохранённого профиля AmneziaWG из Gateway через macOS.

@@ -4,6 +4,8 @@ Gemini Gateway запускает Antigravity Desktop и Antigravity IDE в от
 
 ## Запуск
 
+Скачайте [Gemini-Gateway-Windows-x64.zip](https://github.com/bdgdnl/gemini-gateway-macos/releases/latest/download/Gemini-Gateway-Windows-x64.zip) из GitHub Releases.
+
 1. Распакуйте `Gemini-Gateway-Windows-x64.zip` в обычную папку, например «Документы».
 2. Запустите `GeminiGateway.exe` от своего пользователя. EXE Gateway поставляется без цифровой подписи.
 3. Подключите VPN или прокси. Выберите маршрут, нажмите **Проверить маршрут**, затем **Применить маршрут**.
@@ -36,6 +38,6 @@ Gateway хранит данные в `%LOCALAPPDATA%\Gemini Gateway\`. Desktop �
 python3 scripts/package_windows.py
 ```
 
-В Windows вместо `python3` можно использовать `py -3`. В `dist/windows-x64` появятся `GeminiGateway.exe`, ZIP и `SHA256SUMS`. Для проверки архива в PowerShell используйте `Get-FileHash .\Gemini-Gateway-Windows-x64.zip -Algorithm SHA256` и сравните результат с `SHA256SUMS`.
+В Windows вместо `python3` можно использовать `py -3`. В `dist/windows-x64` появятся `GeminiGateway.exe`, ZIP и `SHA256SUMS`. Для проверки архива в PowerShell используйте `Get-FileHash .\Gemini-Gateway-Windows-x64.zip -Algorithm SHA256` и сравните результат с `SHA256SUMS` при локальной сборке или с `SHA256SUMS-Windows-x64` в GitHub Releases.
 
 На Windows интеграционные тесты запускаются командой `py -3 Tests/windows_integration.py`. Они используют локальные серверы и вымышленные токены.

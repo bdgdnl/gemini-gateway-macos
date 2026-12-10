@@ -1,4 +1,4 @@
-name: Release macOS app
+name: Release Gateway
 on:
   push:
     tags: ["v*"]
@@ -11,29 +11,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  macos:
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    uses: ./.github/workflows/windows.yml
+
   release:
-    runs-on: macos-15
-    timeout-minutes: 15
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify version and runner
+      - name: Verify version
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+        run: test "$RELEASE_TAG" = "v$(cat VERSION)"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Gemini-Gateway-macOS-arm64
+          path: artifacts/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Gemini-Gateway-Windows-x64
+          path: artifacts/windows
+      - name: Verify archives
         run: |
-          test "$(uname -m)" = arm64
-          test "$RELEASE_TAG" = "v$(cat VERSION)"
-      - name: Check source publication
-        run: python3 scripts/check_publication.py
-      - name: Build and test
-        run: |
-          bash build.sh
-          python3 Tests/integration.py
-      - name: Package
-        run: bash scripts/package.sh
+          (cd artifacts/macos && sha256sum --check SHA256SUMS)
+          (cd artifacts/windows && sha256sum --check SHA256SUMS)
+          mv artifacts/windows/SHA256SUMS artifacts/windows/SHA256SUMS-Windows-x64
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,6 +51,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           gh release create "$RELEASE_TAG" \
-            dist/Gemini-Gateway-macOS-arm64.zip dist/SHA256SUMS \
+            artifacts/macos/Gemini-Gateway-macOS-arm64.zip artifacts/macos/SHA256SUMS \
+            artifacts/windows/Gemini-Gateway-Windows-x64.zip artifacts/windows/SHA256SUMS-Windows-x64 \
             --verify-tag --title "Gemini Gateway $RELEASE_TAG" \
             --notes-file docs/RELEASE_NOTES.md
