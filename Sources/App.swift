@@ -2,6 +2,14 @@ import AppKit
 import Foundation
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private enum RouteMode: String, CaseIterable {
+        case proxy = "Happ / HTTP / SOCKS5"
+        case amnezia = "AmneziaWG"
+        case tailscale = "Tailscale"
+        case system = "Другой системный VPN"
+    }
+    private var selectedMode: RouteMode { RouteMode(rawValue: mode.titleOfSelectedItem ?? "") ?? .proxy }
+    private let tailscale = TailscaleVPN(controller: supportDirectory.appendingPathComponent("Tailscale/control.py"))
     var window: NSWindow!
     let proxy = NSTextField(string: "socks5://127.0.0.1:10808")
     let mode = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -54,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         subtitle.textColor = .secondaryLabelColor; stack.addArrangedSubview(subtitle)
         subtitle.widthAnchor.constraint(equalToConstant: 638).isActive = true
         proxy.placeholderString = "socks5://127.0.0.1:10808 или direct"; proxy.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        mode.addItems(withTitles: ["Happ / HTTP / SOCKS5", "AmneziaWG", "Другой системный VPN"])
+        mode.addItems(withTitles: RouteMode.allCases.map(\.rawValue))
         mode.target = self; mode.action = #selector(modeChanged)
         let modes = NSStackView(); modes.spacing = 10
         modes.addArrangedSubview(NSTextField(labelWithString: "Маршрут:")); modes.addArrangedSubview(mode)
@@ -95,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor; stack.addArrangedSubview(note)
         note.widthAnchor.constraint(equalToConstant: 638).isActive = true
         show()
-        log("Готово. Выберите Happ или AmneziaWG и проверьте подключение.")
+        log("Готово. Выберите маршрут и проверьте подключение.")
         if CommandLine.arguments.contains("--ui-smoke-test"), let i = CommandLine.arguments.firstIndex(of: "--ui-smoke-test"), i + 1 < CommandLine.arguments.count {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                 if let view = self.window.contentView {
@@ -162,36 +170,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.output.scrollToEndOfDocument(nil)
         }
     }
-    func work(_ operation: @escaping () throws -> String) {
+    func work(_ progress: String = "Выполняется…", _ operation: @escaping () throws -> String) {
         guard !busy else { return }; busy = true; buttons.forEach { $0.isEnabled = false }; proxy.isEnabled = false; mode.isEnabled = false; patch.isEnabled = false
-        status.stringValue = "Выполняется…"
+        status.stringValue = progress
         DispatchQueue.global().async {
             let result: String
             do { result = try operation() } catch { result = error.localizedDescription }
-            DispatchQueue.main.async { self.busy = false; self.buttons.forEach { $0.isEnabled = true }; self.mode.isEnabled = true; self.proxy.isEnabled = self.mode.indexOfSelectedItem == 0; self.patch.isEnabled = true; self.status.stringValue = result; self.log(result) }
+            DispatchQueue.main.async { self.busy = false; self.buttons.forEach { $0.isEnabled = true }; self.mode.isEnabled = true; self.proxy.isEnabled = self.selectedMode == .proxy; self.patch.isEnabled = true; self.status.stringValue = result; self.log(result) }
         }
     }
     @objc func show() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
-    func selectedRouteText() -> String {
-        if mode.indexOfSelectedItem == 1 { return "amneziawg" }
-        if mode.indexOfSelectedItem == 2 { return "direct" }
-        return proxy.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    // Capture UI values on the main thread, resolve the local proxy in work().
+    private func routeResolver() -> () throws -> ProxyRoute {
+        switch selectedMode {
+        case .amnezia: return { try ProxyRoute("amneziawg") }
+        case .system: return { try ProxyRoute("direct") }
+        case .tailscale: return { try self.tailscaleRoute() }
+        case .proxy:
+            let text = proxy.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            return { try ProxyRoute(text) }
+        }
+    }
+    private func tailscaleRoute() throws -> ProxyRoute {
+        let route = try tailscale.route()
+        UserDefaults.standard.set(route.selection, forKey: "tailscaleProxy")
+        return route
     }
     func selectMode(for route: String) {
-        mode.selectItem(at: route == "amneziawg" ? 1 : route == "direct" ? 2 : 0)
-        if route != "direct" && route != "amneziawg" { proxy.stringValue = route }
+        let selection: RouteMode
+        switch route {
+        case "amneziawg": selection = .amnezia
+        case "direct": selection = .system
+        default:
+            let address = UserDefaults.standard.string(forKey: "tailscaleProxy") ?? "socks5://127.0.0.1:10818"
+            selection = route == address && tailscale.installed ? .tailscale : .proxy
+            proxy.stringValue = route
+        }
+        mode.selectItem(withTitle: selection.rawValue)
         modeChanged()
     }
     @objc func modeChanged() {
-        proxy.isEnabled = mode.indexOfSelectedItem == 0 && !busy
-        proxy.isHidden = mode.indexOfSelectedItem != 0
-        connectVPN.isHidden = mode.indexOfSelectedItem != 1
-        disconnectVPN.isHidden = mode.indexOfSelectedItem != 1
-        if mode.indexOfSelectedItem == 1 {
+        let selection = selectedMode
+        proxy.isEnabled = selection == .proxy && !busy
+        proxy.isHidden = selection != .proxy
+        connectVPN.isHidden = selection != .amnezia && selection != .tailscale
+        disconnectVPN.isHidden = connectVPN.isHidden
+        if !connectVPN.isHidden {
+            connectVPN.title = "Подключить \(selection.rawValue)"
+            disconnectVPN.title = "Отключить \(selection.rawValue)"
+            connectVPN.action = selection == .tailscale ? #selector(connectTailscale) : #selector(connectAmnezia)
+            disconnectVPN.action = selection == .tailscale ? #selector(disconnectTailscale) : #selector(disconnectAmnezia)
+        }
+        switch selection {
+        case .amnezia:
             modeHint.stringValue = "Если узел доступен через Happ, сначала включите Happ в режиме VPN (TUN). Затем подключите сохранённый профиль AmneziaWG."
-        } else if mode.indexOfSelectedItem == 2 {
+        case .tailscale:
+            modeHint.stringValue = tailscale.installed
+                ? "Gateway запустит ts on, проверит доступ к Google и применит адрес прокси из ts addr."
+                : "Для управления Tailscale настройте локальный скрипт Tailscale/control.py в папке Gemini Gateway."
+        case .system:
             modeHint.stringValue = "Используются текущие системные маршруты macOS. Сначала подключите свой VPN."
-        } else { modeHint.stringValue = "Для Happ обычно SOCKS5 на 10808. При смене маршрута нажмите «Применить маршрут»." }
+        case .proxy:
+            modeHint.stringValue = "Для Happ обычно SOCKS5 на 10808. При смене маршрута нажмите «Применить маршрут»."
+        }
     }
     private func chooseAmneziaProfile(_ profiles: [AmneziaVPN.Profile]) -> AmneziaVPN.Profile? {
         if profiles.count == 1 { return profiles.first }
@@ -228,6 +269,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try AmneziaVPN.disconnect() ? "Туннель AmneziaWG отключён." : "Туннель AmneziaWG уже отключён."
         }
     }
+    @objc func connectTailscale() {
+        let patchWanted = patch.state == .on
+        work("Подключаю Tailscale и проверяю доступ к Google…") {
+            let route = try self.tailscaleRoute()
+            try self.tailscale.connect()
+            _ = try self.probeGoogle(route: route, interface: nil)
+            _ = try self.activateRoute(route, patchWanted: patchWanted)
+            return "Tailscale подключён. Google отвечает через \(route.label). Маршрут применён."
+        }
+    }
+    @objc func disconnectTailscale() {
+        work("Отключаю Tailscale…") {
+            try self.tailscale.disconnect()
+            return "Tailscale отключён. Для продолжения подключите его снова или примените другой маршрут."
+        }
+    }
     private func activateRoute(_ route: ProxyRoute, patchWanted: Bool) throws -> Bool {
         _ = try route.vpnInterface()
         if let existing = gateway, existing.route.selection == route.selection, existing.patchEnabled == patchWanted {
@@ -243,9 +300,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
     @objc func applyRoute() {
-        let text = selectedRouteText(); let patchWanted = patch.state == .on
+        let resolve = routeResolver(); let patchWanted = patch.state == .on
         work {
-            let route = try ProxyRoute(text)
+            let route = try resolve()
             if try self.activateRoute(route, patchWanted: patchWanted) {
                 return "Маршрут применён: \(route.label). Повторите запрос в открытом Antigravity."
             }
@@ -274,9 +331,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     @objc func testRoute() {
-        let text = selectedRouteText()
+        let resolve = routeResolver()
         work {
-            let route = try ProxyRoute(text)
+            let route = try resolve()
             let interface = try route.vpnInterface()
             let code = try self.probeGoogle(route: route, interface: interface)
             return "\(route.label)\(interface.map { " (\($0))" } ?? ""): Google HTTP \(code), TLS работает. Доступность Gemini проверяется запросом в чат."
@@ -295,9 +352,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func desktop() { launch(ide: false) }
     @objc func ide() { launch(ide: true) }
     func launch(ide: Bool) {
-        let text = selectedRouteText(); let patchWanted = patch.state == .on
+        let resolve = routeResolver(); let patchWanted = patch.state == .on
         work {
-            let route = try ProxyRoute(text)
+            let route = try resolve()
             if let g = self.gateway, g.route.label != route.label || g.patchEnabled != patchWanted {
                 throw GatewayError("Сначала нажмите «Применить маршрут». Клиент закрывать не требуется.")
             }

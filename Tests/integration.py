@@ -319,6 +319,58 @@ Extended Status <dictionary> {
                 self.assertEqual(result.returncode, expected)
                 if expected == 0: self.assertEqual(result.stdout.strip(), b"utun4")
 
+    def test_tailscale_controller(self):
+        # Compile the adapter in isolation so the test never calls the user's controller.
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            main = root / "main.swift"
+            main.write_text("""
+import Foundation
+let ts = TailscaleVPN(controller: URL(fileURLWithPath: CommandLine.arguments[1]))
+do {
+    let route = try ts.route()
+    try ts.connect()
+    try ts.disconnect()
+    print(route.curlValue)
+} catch { exit(1) }
+""")
+            binary = root / "test-ts"
+            subprocess.run(["swiftc", ROOT / "Sources/Core.swift", ROOT / "Sources/VPN.swift",
+                            main, "-o", binary], check=True, timeout=90)
+            controller = root / "test controller.py"
+            def run():
+                return subprocess.run([binary, controller], capture_output=True, timeout=10)
+
+            self.assertEqual(run().returncode, 1)
+            calls = root / "calls"
+            controller.write_text("""
+import pathlib, sys
+root = pathlib.Path(__file__).parent
+command = sys.argv[1]
+with (root / 'calls').open('a') as log:
+    print(command, file=log)
+if command == 'addr':
+    print((root / 'address').read_text())
+if (root / command).exists():
+    sys.exit(1)
+""")
+            address = root / "address"
+            for invalid in ["direct", "socks5://example.org:10818", "http://127.0.0.1:1234",
+                            "socks5://127.0.0.1:65536", "socks5://user@127.0.0.1:10818"]:
+                address.write_text(invalid)
+                self.assertEqual(run().returncode, 1)
+            self.assertNotIn("on", calls.read_text().splitlines())
+            address.write_text("socks5://127.0.0.1:12345")
+            calls.write_text("")
+            result = run()
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout.strip(), b"socks5h://127.0.0.1:12345")
+            self.assertEqual(calls.read_text().splitlines(), ["addr", "on", "off"])
+            for command in ["on", "off"]:
+                (root / command).touch()
+                self.assertEqual(run().returncode, 1)
+                (root / command).unlink()
+
     def test_client_endpoint_survives_gateway_restart(self):
         upstream = f"http://127.0.0.1:{self.server.server_port}"
         first = RunningGateway(upstream)

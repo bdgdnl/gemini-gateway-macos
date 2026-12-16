@@ -1,5 +1,46 @@
 import Foundation
 
+struct TailscaleVPN {
+    let controller: URL
+    var installed: Bool { FileManager.default.isReadableFile(atPath: controller.path) }
+
+    private func run(_ command: String) throws -> String {
+        guard installed else {
+            throw GatewayError("Для Tailscale нужен локальный скрипт ~/Library/Application Support/Gemini Gateway/Tailscale/control.py.")
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = [controller.path, command]
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        do { try process.run() }
+        catch { throw GatewayError("Не удалось запустить управление Tailscale. Проверьте установку Python 3.") }
+        let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + (command == "on" ? 60 : 15), execute: timeout)
+        defer { timeout.cancel() }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw GatewayError("Не удалось выполнить ts \(command). Проверьте подключение командой ts status в Терминале.")
+        }
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func route() throws -> ProxyRoute {
+        let address = try run("addr")
+        guard let route = try? ProxyRoute(address), let port = route.url?.port,
+              address == "socks5://127.0.0.1:\(port)" else {
+            throw GatewayError("Команда ts addr должна вернуть локальный адрес SOCKS5 на 127.0.0.1.")
+        }
+        return route
+    }
+
+    func connect() throws { _ = try run("on") }
+    func disconnect() throws { _ = try run("off") }
+}
+
 enum AmneziaVPN {
     struct Profile {
         let id: String
